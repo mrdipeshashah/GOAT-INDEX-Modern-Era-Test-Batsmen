@@ -26,34 +26,35 @@ WITH metrics AS (
     ON f.Player LIKE CONCAT(ta.Player, '%') OR ta.Player LIKE CONCAT(f.Player, '%')
 ),
 
--- V3.0 UPGRADE 1: Prime Midpoint Era Governance (Replaces Debut-Year Bucketing)
+-- V3.0 UPGRADE 1: 35% Career-Progression Prime Anchor
+-- Places Tendulkar (1989-2013 -> 1997) in '90s AND Ponting/Kallis/Dravid in '00s
 metrics_with_anchor_era AS (
   SELECT *,
-    CAST(ROUND((start_int + end_int) / 2.0) AS INT64) as midpoint_year,
+    CAST(start_int + ROUND((end_int - start_int) * 0.35) AS INT64) as prime_anchor_year,
     CASE 
-      WHEN ROUND((start_int + end_int) / 2.0) < 1970 THEN 'Pre-1970'
-      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 1970 AND 1979 THEN '70s'
-      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 1980 AND 1989 THEN '80s'
-      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 1990 AND 1999 THEN '90s'
-      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 2000 AND 2009 THEN '00s'
-      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 2010 AND 2019 THEN '10s'
+      WHEN (start_int + ROUND((end_int - start_int) * 0.35)) < 1970 THEN 'Pre-1970'
+      WHEN (start_int + ROUND((end_int - start_int) * 0.35)) BETWEEN 1970 AND 1979 THEN '70s'
+      WHEN (start_int + ROUND((end_int - start_int) * 0.35)) BETWEEN 1980 AND 1989 THEN '80s'
+      WHEN (start_int + ROUND((end_int - start_int) * 0.35)) BETWEEN 1990 AND 1999 THEN '90s'
+      WHEN (start_int + ROUND((end_int - start_int) * 0.35)) BETWEEN 2000 AND 2009 THEN '00s'
+      WHEN (start_int + ROUND((end_int - start_int) * 0.35)) BETWEEN 2010 AND 2019 THEN '10s'
       ELSE '20s' 
     END as Anchor_Era
   FROM metrics
 ),
 
 calculated_metrics AS (
-  -- V3.0 UPGRADE 2: Sample-Dampened & Bounded Era Z-Score
+  -- V3.0 UPGRADE 2: Cohort & Run-Volume Governed Era Z-Score
   SELECT *,
     COUNT(*) OVER(PARTITION BY Anchor_Era) as era_cohort_size,
-    -- Dampen Z-score when era cohort has < 10 players (prevents 2020s N=1 distortion)
-    -- Cap at 3.0 SD so one extreme outlier doesn't compress everyone else's 15-pt scale
     LEAST(3.0, GREATEST(-3.0,
       COALESCE(
         (Average - AVG(Average) OVER(PARTITION BY Anchor_Era)) 
         / NULLIF(STDDEV(Average) OVER(PARTITION BY Anchor_Era), 0),
         0
-      ) * LEAST(1.0, COUNT(*) OVER(PARTITION BY Anchor_Era) / 10.0)
+      ) 
+      * LEAST(1.0, COUNT(*) OVER(PARTITION BY Anchor_Era) / 10.0) -- Cohort size dampener
+      * LEAST(1.0, Runs / 4000.0)                                  -- Min 4,000-run qualification dampener
     )) as governed_z
   FROM metrics_with_anchor_era
 ),
@@ -64,8 +65,7 @@ max_values AS (
     MAX((COALESCE(Strike_Rate,0) * 0.1) + (COALESCE(Century_Frequency,0) * 5) + (COALESCE(MOM,0) * 2)) as m_x,
     MAX(wba_raw) as m_wba,
     MAX(Cons_Raw + Bow_Q_Raw) as m_cons,
-    MAX(IPV_Raw) as m_ipv,
-    MAX(GREATEST(governed_z, 0)) as m_z
+    MAX(IPV_Raw) as m_ipv
   FROM calculated_metrics
 )
 
@@ -73,12 +73,12 @@ SELECT
   r.*, 
   ROUND(r.governed_z, 2) as Era_ZScore,
   
-  -- V3.0 PILLARS (Total: 100 Points — Same Weights as V2 for Clean A/B Governance Comparison)
+  -- V3.0 PILLARS (Total: 100 Points)
   ROUND(COALESCE((r.wba_raw / m.m_wba) * 25, 0), 2) as Pts_WBA,
   ROUND(COALESCE((( (r.Strike_Rate * 0.1) + (r.Century_Frequency * 5) + (r.MOM_Awards * 2) ) / NULLIF(m.m_x, 0)) * 25, 0), 2) as Pts_XFactor,
   ROUND(COALESCE(((r.Cons_Raw + r.Bow_Q_Raw) / m.m_cons) * 20, 0), 2) as Pts_Consistency,
   ROUND(COALESCE((r.IPV_Raw / m.m_ipv) * 10, 0), 2) as Pts_PeakImpact,
-  ROUND(COALESCE((GREATEST(r.governed_z, 0) / NULLIF(m.m_z, 0)) * 15, 0), 2) as Pts_EraDominance,
+  ROUND(COALESCE((GREATEST(r.governed_z, 0) / 3.0) * 15, 0), 2) as Pts_EraDominance,
   ROUND(COALESCE((r.Runs / m.m_runs) * 5, 0), 2) as Pts_Career,
   
   -- V3 Final Composite Score Calculation
@@ -87,7 +87,7 @@ SELECT
     COALESCE((( (r.Strike_Rate * 0.1) + (r.Century_Frequency * 5) + (r.MOM_Awards * 2) ) / NULLIF(m.m_x, 0)) * 25, 0) + 
     COALESCE(((r.Cons_Raw + r.Bow_Q_Raw) / m.m_cons) * 20, 0) + 
     COALESCE((r.IPV_Raw / m.m_ipv) * 10, 0) + 
-    COALESCE((GREATEST(r.governed_z, 0) / NULLIF(m.m_z, 0)) * 15, 0) + 
+    COALESCE((GREATEST(r.governed_z, 0) / 3.0) * 15, 0) + 
     COALESCE((r.Runs / m.m_runs) * 5, 0)
   , 2) as Final_GOAT_Score_V3
 
