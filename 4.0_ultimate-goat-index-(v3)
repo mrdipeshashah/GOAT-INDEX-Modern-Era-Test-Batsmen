@@ -1,0 +1,134 @@
+WITH metrics AS (
+  SELECT 
+    TRIM(f.Player) as Player,
+    f.Country, f.Career,
+    SAFE_CAST(LEFT(TRIM(f.Career), 4) AS INT64) as start_int,
+    COALESCE(SAFE_CAST(RIGHT(TRIM(f.Career), 4) AS INT64), 2026) as end_int,
+    f.Runs, f.Average,
+    ta.actual_batting_average as Manual_Actual_Avg, 
+    SAFE_CAST(f.Rating AS FLOAT64) as Rating, 
+    i.Strike_Rate, i.Century_Frequency, 
+    SAFE_CAST(i.MOM_Awards AS FLOAT64) as MOM,
+    i.WinsR, i.WinsS,
+    i.Teams_Runs_ as Team_Runs,
+    COALESCE(w.Average_Relative_to_Team + w.Average_Relative_to_Opposition, 0) as wba_raw,
+    COALESCE(c.Cons_Raw, 0) as Cons_Raw, 
+    COALESCE(c.Bow_Q_Raw, 0) as Bow_Q_Raw, 
+    COALESCE(c.IPV_Raw, 0) as IPV_Raw
+  FROM `mrdipeshashah.cricket_analysis.full_career_history` f
+  LEFT JOIN `mrdipeshashah.cricket_analysis.impact_metrics` i 
+    ON f.Player LIKE CONCAT(i.Player, '%') OR i.Player LIKE CONCAT(f.Player, '%')
+  LEFT JOIN `mrdipeshashah.cricket_analysis.weighted_performance` w 
+    ON f.Player LIKE CONCAT(w.Player, '%') OR w.Player LIKE CONCAT(f.Player, '%')
+  LEFT JOIN `mrdipeshashah.cricket_analysis.stg_consistency_clean` c 
+    ON f.Player LIKE CONCAT(c.Player, '%') OR c.Player LIKE CONCAT(f.Player, '%')
+  LEFT JOIN `mrdipeshashah.cricket_analysis.test_averages` ta
+    ON f.Player LIKE CONCAT(ta.Player, '%') OR ta.Player LIKE CONCAT(f.Player, '%')
+),
+
+-- V3.0 UPGRADE 1: Prime Midpoint Era Governance (Replaces Debut-Year Bucketing)
+metrics_with_anchor_era AS (
+  SELECT *,
+    CAST(ROUND((start_int + end_int) / 2.0) AS INT64) as midpoint_year,
+    CASE 
+      WHEN ROUND((start_int + end_int) / 2.0) < 1970 THEN 'Pre-1970'
+      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 1970 AND 1979 THEN '70s'
+      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 1980 AND 1989 THEN '80s'
+      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 1990 AND 1999 THEN '90s'
+      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 2000 AND 2009 THEN '00s'
+      WHEN ROUND((start_int + end_int) / 2.0) BETWEEN 2010 AND 2019 THEN '10s'
+      ELSE '20s' 
+    END as Anchor_Era
+  FROM metrics
+),
+
+calculated_metrics AS (
+  -- V3.0 UPGRADE 2: Sample-Dampened & Bounded Era Z-Score
+  SELECT *,
+    COUNT(*) OVER(PARTITION BY Anchor_Era) as era_cohort_size,
+    -- Dampen Z-score when era cohort has < 10 players (prevents 2020s N=1 distortion)
+    -- Cap at 3.0 SD so one extreme outlier doesn't compress everyone else's 15-pt scale
+    LEAST(3.0, GREATEST(-3.0,
+      COALESCE(
+        (Average - AVG(Average) OVER(PARTITION BY Anchor_Era)) 
+        / NULLIF(STDDEV(Average) OVER(PARTITION BY Anchor_Era), 0),
+        0
+      ) * LEAST(1.0, COUNT(*) OVER(PARTITION BY Anchor_Era) / 10.0)
+    )) as governed_z
+  FROM metrics_with_anchor_era
+),
+
+max_values AS (
+  SELECT 
+    MAX(Runs) as m_runs, 
+    MAX((COALESCE(Strike_Rate,0) * 0.1) + (COALESCE(Century_Frequency,0) * 5) + (COALESCE(MOM,0) * 2)) as m_x,
+    MAX(wba_raw) as m_wba,
+    MAX(Cons_Raw + Bow_Q_Raw) as m_cons,
+    MAX(IPV_Raw) as m_ipv,
+    MAX(GREATEST(governed_z, 0)) as m_z
+  FROM calculated_metrics
+)
+
+SELECT 
+  r.*, 
+  ROUND(r.governed_z, 2) as Era_ZScore,
+  
+  -- V3.0 PILLARS (Total: 100 Points — Same Weights as V2 for Clean A/B Governance Comparison)
+  ROUND(COALESCE((r.wba_raw / m.m_wba) * 25, 0), 2) as Pts_WBA,
+  ROUND(COALESCE((( (r.Strike_Rate * 0.1) + (r.Century_Frequency * 5) + (r.MOM_Awards * 2) ) / NULLIF(m.m_x, 0)) * 25, 0), 2) as Pts_XFactor,
+  ROUND(COALESCE(((r.Cons_Raw + r.Bow_Q_Raw) / m.m_cons) * 20, 0), 2) as Pts_Consistency,
+  ROUND(COALESCE((r.IPV_Raw / m.m_ipv) * 10, 0), 2) as Pts_PeakImpact,
+  ROUND(COALESCE((GREATEST(r.governed_z, 0) / NULLIF(m.m_z, 0)) * 15, 0), 2) as Pts_EraDominance,
+  ROUND(COALESCE((r.Runs / m.m_runs) * 5, 0), 2) as Pts_Career,
+  
+  -- V3 Final Composite Score Calculation
+  ROUND(
+    COALESCE((r.wba_raw / m.m_wba) * 25, 0) + 
+    COALESCE((( (r.Strike_Rate * 0.1) + (r.Century_Frequency * 5) + (r.MOM_Awards * 2) ) / NULLIF(m.m_x, 0)) * 25, 0) + 
+    COALESCE(((r.Cons_Raw + r.Bow_Q_Raw) / m.m_cons) * 20, 0) + 
+    COALESCE((r.IPV_Raw / m.m_ipv) * 10, 0) + 
+    COALESCE((GREATEST(r.governed_z, 0) / NULLIF(m.m_z, 0)) * 15, 0) + 
+    COALESCE((r.Runs / m.m_runs) * 5, 0)
+  , 2) as Final_GOAT_Score_V3
+
+FROM (
+  SELECT *, 
+    start_int as Career_Year_INT,
+    start_int as Career_Start_Numeric,
+    PARSE_DATE('%Y', CAST(start_int AS STRING)) as Career_Start_Date,
+    PARSE_DATE('%Y', CAST(end_int AS STRING)) as Career_End_Date,
+    WinsR as Win_Run_Percentage,
+    WinsS as Win_Strike_Rate,
+    Anchor_Era as Era,
+    CASE 
+      WHEN (end_int - start_int) >= 15 THEN '15+ Years (Iron Man)'
+      WHEN (end_int - start_int) BETWEEN 10 AND 14 THEN '10-14 Years (Veteran)'
+      WHEN (end_int - start_int) BETWEEN 5 AND 9 THEN '5-9 Years (Established)'
+      ELSE '<5 Years (Short Peak)'
+    END as Longevity_Tier,
+    CASE 
+      WHEN Runs >= 13000 THEN '13k+ Ultra-Longevity'
+      WHEN Runs BETWEEN 10000 AND 12999 THEN '10k-13k Legend'
+      WHEN Runs BETWEEN 7000 AND 9999 THEN '7k-10k High Volume'
+      WHEN Runs BETWEEN 4000 AND 6999 THEN '4k-7k Established'
+      ELSE '<4k Specialist/Early'
+    END as Run_Tier,
+    CASE 
+      WHEN Average >= 60 THEN '60+ Immortal'
+      WHEN Average BETWEEN 55 AND 59.99 THEN '55-60 Elite'
+      WHEN Average BETWEEN 50 AND 54.99 THEN '50-55 World Class'
+      WHEN Average BETWEEN 45 AND 49.99 THEN '45-50 Great'
+      WHEN Average BETWEEN 40 AND 44.99 THEN '40-45 Standard'
+      WHEN Average BETWEEN 35 AND 39.99 THEN '35-40 Solid'
+      ELSE '<35 Sub-Par'
+    END as Avg_Tier,
+    CASE 
+      WHEN Strike_Rate >= 60 THEN 'Aggressor'
+      WHEN Strike_Rate BETWEEN 50 AND 59.99 THEN 'Proactive'
+      WHEN Strike_Rate BETWEEN 40 AND 49.99 THEN 'Anchor'
+      ELSE 'Blocker'
+    END as Batting_Style,
+    MOM as MOM_Awards
+  FROM calculated_metrics
+) r, max_values m
+ORDER BY Final_GOAT_Score_V3 DESC;
