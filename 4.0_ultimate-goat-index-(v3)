@@ -73,12 +73,12 @@ SELECT
   r.*, 
   ROUND(r.governed_z, 2) as Era_ZScore,
   
-  -- V3.0 PILLARS (Total: 100 Points)
+  -- V3.0 PILLARS (Total: 100 Points — All Floored >= 0 for Clean Looker Studio Stacking)
   ROUND(COALESCE((r.wba_raw / m.m_wba) * 25, 0), 2) as Pts_WBA,
   ROUND(COALESCE((( (r.Strike_Rate * 0.1) + (r.Century_Frequency * 5) + (r.MOM_Awards * 2) ) / NULLIF(m.m_x, 0)) * 25, 0), 2) as Pts_XFactor,
   ROUND(COALESCE(((r.Cons_Raw + r.Bow_Q_Raw) / m.m_cons) * 20, 0), 2) as Pts_Consistency,
   ROUND(COALESCE((r.IPV_Raw / m.m_ipv) * 10, 0), 2) as Pts_PeakImpact,
-  ROUND(COALESCE((GREATEST(r.governed_z, 0) / 3.0) * 15, 0), 2) as Pts_EraDominance,
+  ROUND(COALESCE((LEAST(1.5, GREATEST(r.governed_z, 0)) / 1.5) * 15, 0), 2) as Pts_EraDominance,
   ROUND(COALESCE((r.Runs / m.m_runs) * 5, 0), 2) as Pts_Career,
   
   -- V3 Final Composite Score Calculation
@@ -87,7 +87,7 @@ SELECT
     COALESCE((( (r.Strike_Rate * 0.1) + (r.Century_Frequency * 5) + (r.MOM_Awards * 2) ) / NULLIF(m.m_x, 0)) * 25, 0) + 
     COALESCE(((r.Cons_Raw + r.Bow_Q_Raw) / m.m_cons) * 20, 0) + 
     COALESCE((r.IPV_Raw / m.m_ipv) * 10, 0) + 
-    COALESCE((GREATEST(r.governed_z, 0) / 3.0) * 15, 0) + 
+    COALESCE((LEAST(1.5, GREATEST(r.governed_z, 0)) / 1.5) * 15, 0) + 
     COALESCE((r.Runs / m.m_runs) * 5, 0)
   , 2) as Final_GOAT_Score_V3
 
