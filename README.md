@@ -186,3 +186,72 @@ With **V2 removing manual overrides to focus strictly on structural re-weighting
 * **V2 Baseline Alignment:** The recalibration in V2 established a stronger analytical foundation by prioritizing genuine match impact over sheer run accumulation. Capping longevity at 5% shifted the model's focus toward peak efficiency over total career volume.
 * **Top-End Preservation:** 100% of the Top 10 retained their exact rank positions (0 movement), confirming that V2 fixed structural volume biases without introducing arbitrary noise at the top of the leaderboard.
 * **Bridge to V3:** V2 acted as an essential control variable by isolating the **weighting fix** (what we measure: Quality over Volume). This clean, rate-first canvas ensures that **V3** can safely introduce era governance and midpoint rules (when they played) without inflating raw run bulk.
+
+## THE 100 POINT MODEL + CALCULATIONS = GOAT INDEX v2 & v3
+
+Google Doc - https://docs.google.com/document/d/1cUR987UmY0--9syn5hxvyI_08NLR2GwzTnQjT-_JYxE/edit?usp=sharing
+
+The GOAT INDEX uses a 100-point framework across 6 weighted pillars totaling 100 points:
+
+### 1. Opposition & Team Impact (`Pts_WBA` — 25.0 Pts) — [REDUCED from 35.0 in V1; KEPT at 25.0 in V2/V3]
+- **The Goal:** Measures "Carrying the Team" by rewarding players who dominated regardless of their teammates' failures or the era's bowling difficulty. Reduced by 10 points from V1 to prevent team context from over-dominating peer relativity.
+
+### 2. Match-Winner Score (`Pts_XFactor` — 25.0 Pts) — [KEPT at 25.0]
+- **The Goal:** Quantifies the "X-Factor"—scoring speed (`Strike_Rate`), century conversion (`Century_Frequency`), and match-turning impact (`MOM_Awards`) that take the game away from the opposition.
+
+### 3. Elite Attack Resistance (`Pts_Consistency` — 20.0 Pts) — [KEPT at 20.0]
+- **The Goal:** Filters out "cheap runs" by combining consistency (`Cons_Raw`) and bowling quality resistance (`Bow_Q_Raw`) against strong attacks.
+
+### 4. Era Dominance Index (`Pts_EraDominance` — 15.0 Pts) — [UPGRADED from 5.0 in V1 to 15.0 in V2; GOVERNED & FLOORED in V3]
+- **The Goal:** Evaluates peer-relative dominance above era peers using Z-Scores. In **V3**, era assignment uses a **35% career-progression prime anchor** rather than debut year, applies **cohort-size (`era_cohort_size / 10`) and 4,000-run (`Runs / 4000`) dampeners**, and floors `Pts_EraDominance` at `0.0` (scaled against a `1.5` SD elite ceiling) to prevent small-sample `20s` distortion and negative stacked-bar rendering in Looker Studio.
+
+### 5. Situational Pressure Value (`Pts_PeakImpact` — 10.0 Pts) — [15.0 in V1 -> 10.0 in V2/V3]
+- **The Goal:** Captures peak/situational impact (`IPV_Raw`) across high-pressure match contexts.
+
+### 6. Longevity & Volume (`Pts_Career` — 5.0 Pts) — [KEPT at 5.0]
+- **The Goal:** A minimal career-volume baseline that prevents pure run accumulation from overshadowing peak quality and era dominance.
+
+---
+
+### Key Architectural Changes: V2 -> V3 (Era Governance)
+
+1. **35% Career-Progression Prime Anchor (`prime_anchor_year` & `Anchor_Era`):** Replaces debut-year bucketing with `start_int + ROUND((end_int - start_int) * 0.35)`. This places career-spanning greats in their true prime decade—for example, anchoring Sachin Tendulkar (1989–2013 -> 1997) in the `90s` while anchoring Ricky Ponting, Jacques Kallis, and Rahul Dravid in the `00s`.
+2. **Bayesian-Style Cohort & Run-Volume Dampeners (`governed_z`):** Multiplies each player's era Z-score (capped at `±3.0`) by `LEAST(1.0, era_cohort_size / 10.0)` and `LEAST(1.0, Runs / 4000.0)` so thin cohorts (such as the `20s`) or sub-4,000-run samples cannot produce artificial outliers.
+3. **Zero-Floored, `1.5` SD Scaled Era Points (`Pts_EraDominance`):** Maps `governed_z` via `(LEAST(1.5, GREATEST(governed_z, 0)) / 1.5) * 15`, keeping all pillar scores `>= 0` (`min = 0.0`, `max = 15.0`, `0` negative rows) for clean 0–100% stacked bar visuals in Looker Studio.
+4. **Multi-Version Comparison Layer (`goat_index_comparison`):** Preserves backward-compatible V2-vs-V1 column names (`score_delta`, `rank_positions_gained`, `movement_category`) while adding explicit `*_v2_v_v1`, `*_v3_v_v2`, and `*_v3_v_v1` score deltas, rank gains, and movement labels across the aligned modern cohort (`Anchor_Era != 'Pre-1970'`).
+
+---
+
+## MODEL COMPARISON: V1 vs V2 vs V3 IN ACTION
+
+Where **V2** introduced global baseline compression and a 5% longevity cap, **V3** re-anchors players by their 35% career prime and dampens low-cohort / low-volume noise—reshuffling the modern leaderboard:
+
+| Metric / Player | BC Lara (V3 #1 Surge) | JE Root (V3 #2 Climber) | KC Sangakkara (Top-3 Anchor) | SPD Smith (Prime #00s/'10s Anchor) | SR Tendulkar ('90s Prime Anchor) | RT Ponting ('00s Anchor) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **V3 Rank** | **#1** | **#2** | **#3** | **#4** | **#5** | **#14** |
+| **V1 -> V2 -> V3 Score** | 85.37 -> 75.31 -> **80.40** | 84.85 -> 74.97 -> **79.22** | 86.52 -> 78.61 -> **78.61** | 85.38 -> 76.75 -> **76.99** | 81.69 -> 73.17 -> **76.23** | 75.45 -> 66.04 -> **70.79** |
+| **Score Delta (V3 vs V2)** | **+5.09** | **+4.25** | **0.00** | **+0.24** | **+3.06** | **+4.75** |
+| **Score Delta (V3 vs V1)** | **-4.97** | **-5.63** | **-7.91** | **-8.39** | **-5.46** | **-4.66** |
+| **Rank Shift (V3 vs V2)** | **+2** (#3 -> #1) | **+2** (#4 -> #2) | **-2** (#1 -> #3) | **-2** (#2 -> #4) | **+1** (#6 -> #5) | **-2** (#12 -> #14) |
+| **Rank Shift (V3 vs V1)** | **+2** (#3 -> #1) | **+2** (#4 -> #2) | **-2** (#1 -> #3) | **-2** (#2 -> #4) | **+1** (#6 -> #5) | **+2** (#16 -> #14) |
+
+### V3 Case Study Insights
+
+- **Brian Lara (#1 at 80.40) & Joe Root (#2 at 79.22):** Both gain `+2` spots over V2 and V1, rising to the top of the V3 modern leaderboard as prime-era peer normalization and X-factor/impact scoring reward their career peaks.
+- **Kumar Sangakkara (#3 at 78.61):** Holds his exact V2 score (`78.61`), shifting from #1 to #3 as Lara and Root surge past him in V3.
+- **Steve Smith (#4 at 76.99) & Sachin Tendulkar (#5 at 76.23):** Both anchor cleanly inside the Top 5 under V3, with Tendulkar climbing `+1` spot (#6 to #5, `+3.06` score vs. V2) once his prime window is anchored in the `90s`.
+- **Ricky Ponting (#14 at 70.79):** Sits at #14 in V3 (`+4.75` over V2 and `+2` positions above his V1 rank of #16), reflecting disciplined cohort competition in the `00s`.
+- **Virat Kohli (+4 vs V2, +6 vs V1):** Climbs from #19 (V2) to #15 (V3) with a `+5.75` score jump over V2 (`64.35` to `70.10`).
+
+---
+
+## MODEL GOVERNANCE & VALIDATION SUMMARY
+
+- **V3 Era Governance:** Replacing debut-year buckets with the 35% career-progression anchor plus cohort-size and 4,000-run dampeners eliminates small-sample distortion while placing legends in their true competitive windows.
+- **Dashboard & Schema Integrity:** `Pts_EraDominance` is verified at `0.0` minimum and `15.0` maximum with zero negative rows, and `goat_index_comparison` exposes full `V2 vs V1`, `V3 vs V2`, and `V3 vs V1` deltas for Looker Studio.
+- **Next Milestone (V4):** With macro era governance established in V3, V4 will focus on micro and situational analytics (such as rolling peak windows, fourth-innings chase context, and match-winning isolation).
+
+---
+
+### Data Requirements for Compiling V3
+No extra raw data is required beyond your existing BigQuery source tables (`full_career_history`, `impact_metrics`, `weighted_performance`, `stg_consistency_clean`, `test_averages`, `goat_index_v1`, and `goat_index_v2`)—everything in V3 and the comparison view is derived directly from those tables and each player's career span (`start_int` to `end_int`).
