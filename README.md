@@ -251,7 +251,3 @@ Where **V2** introduced global baseline compression and a 5% longevity cap, **V3
 - **Dashboard & Schema Integrity:** `Pts_EraDominance` is verified at `0.0` minimum and `15.0` maximum with zero negative rows, and `goat_index_comparison` exposes full `V2 vs V1`, `V3 vs V2`, and `V3 vs V1` deltas for Looker Studio.
 - **Next Milestone (V4):** With macro era governance established in V3, V4 will focus on micro and situational analytics (such as rolling peak windows, fourth-innings chase context, and match-winning isolation).
 
----
-
-### Data Requirements for Compiling V3
-No extra raw data is required beyond your existing BigQuery source tables (`full_career_history`, `impact_metrics`, `weighted_performance`, `stg_consistency_clean`, `test_averages`, `goat_index_v1`, and `goat_index_v2`)—everything in V3 and the comparison view is derived directly from those tables and each player's career span (`start_int` to `end_int`).
