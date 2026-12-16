@@ -17,47 +17,89 @@ v2_raw AS (
   WHERE Anchor_Era != 'Pre-1970'  -- Excludes Pre-1970 cohort in SQL
 ),
 
--- Rank BOTH datasets ONLY across the matching modern players
+v3_raw AS (
+  SELECT 
+    Player,
+    Anchor_Era AS anchor_era_v3,
+    Final_GOAT_Score_V3 AS score_v3
+  FROM `mrdipeshashah.cricket_analysis.goat_index_v3`
+  WHERE Anchor_Era != 'Pre-1970'  -- Excludes Pre-1970 cohort in SQL
+),
+
+-- Rank across matching modern players
 filtered_joined AS (
   SELECT 
     v1.Player,
     v1.Country,
     v2.Anchor_Era,
+    v3.anchor_era_v3,
     v1.Runs,
     v1.Average,
     v1.score_v1,
     v2.score_v2,
+    v3.score_v3,
     ROW_NUMBER() OVER(ORDER BY v1.score_v1 DESC) AS rank_v1,
-    ROW_NUMBER() OVER(ORDER BY v2.score_v2 DESC) AS rank_v2
+    ROW_NUMBER() OVER(ORDER BY v2.score_v2 DESC) AS rank_v2,
+    ROW_NUMBER() OVER(ORDER BY v3.score_v3 DESC) AS rank_v3
   FROM v1_raw v1
   INNER JOIN v2_raw v2 ON v1.Player = v2.Player
+  INNER JOIN v3_raw v3 ON v1.Player = v3.Player
 )
 
 SELECT 
   Player,
   Country,
   Anchor_Era,
+  anchor_era_v3,
   Runs,
   Average,
   
   -- Scores
   ROUND(score_v1, 2) AS score_v1,
   ROUND(score_v2, 2) AS score_v2,
+  ROUND(score_v3, 2) AS score_v3,
+
+  -- Score Deltas (Original + Explicit Pairings)
   ROUND(score_v2 - score_v1, 2) AS score_delta,
+  ROUND(score_v2 - score_v1, 2) AS score_delta_v2_v_v1,
+  ROUND(score_v3 - score_v2, 2) AS score_delta_v3_v_v2,
+  ROUND(score_v3 - score_v1, 2) AS score_delta_v3_v_v1,
   
   -- Ranks
   rank_v1,
   rank_v2,
+  rank_v3,
   
-  -- Rank Movement
+  -- Rank Movement (Original + Explicit Pairings)
   (rank_v1 - rank_v2) AS rank_positions_gained,
+  (rank_v1 - rank_v2) AS rank_positions_gained_v2_v_v1,
+  (rank_v2 - rank_v3) AS rank_positions_gained_v3_v_v2,
+  (rank_v1 - rank_v3) AS rank_positions_gained_v3_v_v1,
   
-  -- Movement Label
+  -- Movement Labels (Original + All Three Pairings)
   CASE 
     WHEN (rank_v1 - rank_v2) > 0 THEN 'Climber ⬆️'
     WHEN (rank_v1 - rank_v2) < 0 THEN 'Faller ⬇️'
     ELSE 'Unchanged ➖'
-  END AS movement_category
+  END AS movement_category,
+
+  CASE 
+    WHEN (rank_v1 - rank_v2) > 0 THEN 'Climber ⬆️'
+    WHEN (rank_v1 - rank_v2) < 0 THEN 'Faller ⬇️'
+    ELSE 'Unchanged ➖'
+  END AS movement_category_v2_v_v1,
+
+  CASE 
+    WHEN (rank_v2 - rank_v3) > 0 THEN 'Climber ⬆️'
+    WHEN (rank_v2 - rank_v3) < 0 THEN 'Faller ⬇️'
+    ELSE 'Unchanged ➖'
+  END AS movement_category_v3_v_v2,
+
+  CASE 
+    WHEN (rank_v1 - rank_v3) > 0 THEN 'Climber ⬆️'
+    WHEN (rank_v1 - rank_v3) < 0 THEN 'Faller ⬇️'
+    ELSE 'Unchanged ➖'
+  END AS movement_category_v3_v_v1
 
 FROM filtered_joined
-ORDER BY rank_v2 ASC
+ORDER BY rank_v2 ASC;
